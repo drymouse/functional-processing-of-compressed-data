@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     hash::Hash,
+    mem::replace,
 };
 
 use itertools::Itertools;
@@ -86,9 +87,9 @@ struct Transducer {
 }
 
 impl Transducer {
-    fn transduce_with_type(&self, prog: HORS, env: TyEnv<RefineInterTy>) -> Term {
-        let inner = TransduceInner::new(&self, prog, env);
-        Term::Var(1)
+    fn transduce_with_type(&self, prog: HORS, env: TyEnv<RefineInterTy>) -> Result<Term, ()> {
+        let mut inner = TransduceInner::new(&self, prog, env);
+        inner.transduce()
     }
 }
 struct TransduceInner<'a> {
@@ -112,6 +113,14 @@ impl<'a> TransduceInner<'a> {
         }
     }
 
+    fn transduce(&mut self) -> Result<Term, ()> {
+        let term = replace(
+            &mut self.prog.toplevel.get_mut(0).unwrap().1,
+            HORSTerm::Var(0),
+        );
+        self.transsub(term, &RIT::Base(0))
+    }
+
     fn transsub(&mut self, term: HORSTerm, ty: &RefineInterTy) -> Result<Term, ()> {
         match term {
             Var(id) => {
@@ -124,7 +133,7 @@ impl<'a> TransduceInner<'a> {
                         let Ok(RefineInterTy::Base(q)) = iter.next_nth(k) else {
                             return Err(());
                         };
-                        for (child, n) in self.transducer.theta.get(&(id, *q)).unwrap() {
+                        for (child, n) in self.transducer.theta.get(&(*q, id)).unwrap() {
                             if Self::children_match(ty, child) {
                                 return Ok(n.clone());
                             }
@@ -276,6 +285,26 @@ impl<'a> TypeIter<'a> {
 
 fn main() {
     println!("Hello, world!");
+    let sigma = vec![1, 1, 0]; // a, b, e
+
+    let scheme = HORS {
+        sigma: sigma.clone(),
+        toplevel: vec![(0, Var(2))],
+    };
+
+    let transducer = Transducer {
+        sigma: sigma.clone(),
+        state_num: 1,
+        theta: HashMap::from([((0, 2), vec![(vec![], Term::Const(2))])]),
+    };
+
+    let tyenv: TyEnv<RIT> = BTreeMap::from([
+        (2, BTreeSet::from([RIT::Base(0)])),       // e
+        (0x10000, BTreeSet::from([RIT::Base(0)])), // S
+    ]);
+
+    let res = transducer.transduce_with_type(scheme, tyenv);
+    println!("simplest: {res:?}")
 }
 
 #[cfg(test)]
@@ -291,8 +320,8 @@ mod tests {
         //         (1, App(Box::new(Arg(0)), vec![Arg(0), Const(0), Const(1)])),
         //         (
         //             2,
-        //             App(Box::new(Arg(0)), vec![App(Box::new(Arg(0)), vec![Arg(1)])]),
         //         ),
+        //             App(Box::new(Arg(0)), vec![App(Box::new(Arg(0)), vec![Arg(1)])]),
         //     ],
         // };
 
@@ -395,5 +424,32 @@ mod tests {
                 ]),
             ), // B
         ]);
+
+        let res = transducer.transduce_with_type(scheme, tyenv);
+        println!("simple: {res:?}")
+    }
+
+    #[test]
+    fn test_simplest() {
+        let sigma = vec![1, 1, 0]; // a, b, e
+
+        let scheme = HORS {
+            sigma: sigma.clone(),
+            toplevel: vec![(0, Var(2))],
+        };
+
+        let transducer = Transducer {
+            sigma: sigma.clone(),
+            state_num: 1,
+            theta: HashMap::from([((0, 2), vec![(vec![], Term::Const(2))])]),
+        };
+
+        let tyenv: TyEnv<RIT> = BTreeMap::from([
+            (2, BTreeSet::from([RIT::Base(0)])),       // e
+            (0x10000, BTreeSet::from([RIT::Base(0)])), // S
+        ]);
+
+        let res = transducer.transduce_with_type(scheme, tyenv);
+        println!("simplest: {res:?}")
     }
 }
