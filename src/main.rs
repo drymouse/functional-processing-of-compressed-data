@@ -325,4 +325,73 @@ mod tests {
             Err(_) => println!("mid: {res:?}"),
         }
     }
+
+    #[test]
+    fn test_hard() {
+        let sigma = vec![1, 2, 0]; // a, b, c
+
+        let scheme = HORS {
+            sigma: sigma.clone(),
+            toplevel: vec![
+                (0, App(0x10001, vec![Var(0x10002)])),
+                (1, App(0x30000, vec![Var(0x30000), Var(0), Var(2)])),
+                (2, App(0x40000, vec![App(0x40000, vec![Var(0x40001)])])),
+            ],
+        };
+
+        let transducer = Transducer {
+            sigma: sigma.clone(),
+            state_num: 1,
+            theta: HashMap::from([
+                (
+                    (0, 0),
+                    (
+                        vec![vec![Some(0)]],
+                        Term::Lambda(
+                            3,
+                            Box::new(Term::App(
+                                Box::new(Term::App(
+                                    Box::new(Term::Const(1)),
+                                    Box::new(Term::Var(3)),
+                                )),
+                                Box::new(Term::Var(3)),
+                            )),
+                        ),
+                    ),
+                ), // q0, a
+                ((0, 2), (vec![vec![]], Term::Const(2))),
+            ]),
+        };
+
+        let ty1 = RIT::Func(BTreeSet::from([RIT::Base(0)]), Box::new(RIT::Base(0)));
+        let ty2 = RIT::Func(BTreeSet::from([ty1.clone()]), Box::new(ty1.clone()));
+        let ty3 = RIT::Func(BTreeSet::from([ty2.clone()]), Box::new(ty2.clone()));
+
+        let tyenv: TyEnv<RIT> = BTreeMap::from([
+            (
+                0,
+                BTreeSet::from([RIT::Func(
+                    BTreeSet::from([RIT::Base(0)]),
+                    Box::new(RIT::Base(0)),
+                )]),
+            ), // a
+            (1, BTreeSet::from([])),                   // b
+            (2, BTreeSet::from([RIT::Base(0)])),       // e
+            (0x10000, BTreeSet::from([RIT::Base(0)])), // S
+            (
+                0x10001,
+                BTreeSet::from([RIT::Func(
+                    BTreeSet::from([ty2.clone(), ty3.clone()]),
+                    Box::new(RIT::Base(0)),
+                )]),
+            ),
+            (0x10002, BTreeSet::from([ty2.clone(), ty3.clone()])),
+        ]);
+
+        let res = transducer.transduce_with_type(scheme, tyenv);
+        match &res {
+            Ok(t) => println!("hard: {}", t.pretty()),
+            Err(_) => println!("hard: {res:?}"),
+        }
+    }
 }
