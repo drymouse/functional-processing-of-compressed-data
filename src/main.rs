@@ -14,7 +14,7 @@ enum Term {
     Var(VarId),
     Lambda(VarId, Box<Self>),
     App(Box<Self>, Box<Self>),
-    Bottom,
+    // Bottom,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,14 +43,14 @@ use HORSTerm::*;
 enum InterTy {
     Base,
     Func(BTreeSet<InterTy>, Box<InterTy>),
-    Top,
+    // Top,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum RefineInterTy {
     Base(usize),
     Func(BTreeSet<RefineInterTy>, Box<RefineInterTy>),
-    Top,
+    // Top,
 }
 
 use RefineInterTy as RIT;
@@ -83,7 +83,7 @@ struct Automaton {
 struct Transducer {
     sigma: Vec<usize>,
     state_num: usize,
-    theta: HashMap<(usize, VarId), Vec<(Vec<Option<usize>>, Term)>>,
+    theta: HashMap<(usize, VarId), (Vec<Vec<Option<usize>>>, Term)>,
 }
 
 impl Transducer {
@@ -130,15 +130,19 @@ impl<'a> TransduceInner<'a> {
                         // tree constuctor
                         let k = self.transducer.sigma[id];
                         let mut iter = TypeIter::new(ty);
-                        let Ok(RefineInterTy::Base(q)) = iter.next_nth(k) else {
-                            return Err(());
-                        };
-                        for (child, n) in self.transducer.theta.get(&(*q, id)).unwrap() {
-                            if Self::children_match(ty, child) {
-                                return Ok(n.clone());
+                        match iter.next_nth(k) {
+                            Ok(RefineInterTy::Base(q)) => {
+                                if let Some((children, n)) = self.transducer.theta.get(&(*q, id)) {
+                                    for child in children {
+                                        if Self::children_match(ty, child) {
+                                            return Ok(n.clone());
+                                        }
+                                    }
+                                }
+                                Err(())
                             }
+                            _ => Err(()),
                         }
-                        Ok(Term::Bottom)
                     }
                     1 => {
                         // non-terminal
@@ -261,7 +265,7 @@ impl<'a> TypeIter<'a> {
 
     fn next(&mut self) -> Option<&'a BTreeSet<RefineInterTy>> {
         match self.ty {
-            RefineInterTy::Base(_) | RefineInterTy::Top => None,
+            RefineInterTy::Base(_) => None,
             RefineInterTy::Func(at, rt) => {
                 self.ty = rt.as_ref();
                 Some(at)
@@ -285,26 +289,49 @@ impl<'a> TypeIter<'a> {
 
 fn main() {
     println!("Hello, world!");
-    let sigma = vec![1, 1, 0]; // a, b, e
+    let sigma = vec![1, 1, 0, 1]; // a, b, e, s
 
     let scheme = HORS {
         sigma: sigma.clone(),
-        toplevel: vec![(0, Var(2))],
+        toplevel: vec![(0, App(1, vec![App(0, vec![Var(2)])]))],
     };
 
     let transducer = Transducer {
         sigma: sigma.clone(),
-        state_num: 1,
-        theta: HashMap::from([((0, 2), vec![(vec![], Term::Const(2))])]),
+        state_num: 2,
+        theta: HashMap::from([
+            ((0, 0), (vec![vec![Some(0)]], Term::Const(3))),
+            ((1, 0), (vec![vec![]], Term::Const(2))),
+            (
+                (0, 1),
+                (vec![vec![Some(1)]], Term::Lambda(3, Box::new(Term::Var(3)))),
+            ),
+            ((1, 1), (vec![vec![Some(1)]], Term::Const(3))),
+        ]),
     };
 
     let tyenv: TyEnv<RIT> = BTreeMap::from([
-        (2, BTreeSet::from([RIT::Base(0)])),       // e
+        (
+            0,
+            BTreeSet::from([
+                RIT::Func(BTreeSet::from([RIT::Base(0)]), Box::new(RIT::Base(0))),
+                RIT::Func(BTreeSet::from([]), Box::new(RIT::Base(1))),
+            ]),
+        ), // a
+        (
+            1,
+            BTreeSet::from([
+                RIT::Func(BTreeSet::from([RIT::Base(1)]), Box::new(RIT::Base(0))),
+                RIT::Func(BTreeSet::from([RIT::Base(1)]), Box::new(RIT::Base(1))),
+            ]),
+        ), // b
+        (2, BTreeSet::from([])),                   // e
+        (3, BTreeSet::from([])),                   // s
         (0x10000, BTreeSet::from([RIT::Base(0)])), // S
     ]);
 
     let res = transducer.transduce_with_type(scheme, tyenv);
-    println!("simplest: {res:?}")
+    println!("simple: {res:?}")
 }
 
 #[cfg(test)]
@@ -359,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn test_simple() {
+    fn test_boss() {
         let sigma = vec![1, 1, 0, 1]; // a, b, e, s
 
         let scheme = HORS {
@@ -375,13 +402,13 @@ mod tests {
             sigma: sigma.clone(),
             state_num: 2,
             theta: HashMap::from([
-                ((0, 0), vec![(vec![Some(0)], Term::Const(3))]),
-                ((1, 0), vec![(vec![], Term::Const(2))]),
+                ((0, 0), (vec![vec![Some(0)]], Term::Const(3))),
+                ((1, 0), (vec![vec![]], Term::Const(2))),
                 (
                     (0, 1),
-                    vec![(vec![], Term::Lambda(3, Box::new(Term::Var(3))))],
+                    (vec![vec![]], Term::Lambda(3, Box::new(Term::Var(3)))),
                 ),
-                ((1, 1), vec![(vec![], Term::Const(3))]),
+                ((1, 1), (vec![vec![]], Term::Const(3))),
             ]),
         };
 
@@ -390,7 +417,7 @@ mod tests {
                 0,
                 BTreeSet::from([
                     RIT::Func(BTreeSet::from([RIT::Base(0)]), Box::new(RIT::Base(0))),
-                    RIT::Func(BTreeSet::from([RIT::Top]), Box::new(RIT::Base(1))),
+                    RIT::Func(BTreeSet::from([]), Box::new(RIT::Base(1))),
                 ]),
             ), // a
             (
@@ -400,7 +427,7 @@ mod tests {
                     RIT::Func(BTreeSet::from([RIT::Base(1)]), Box::new(RIT::Base(1))),
                 ]),
             ), // b
-            (2, BTreeSet::from([RIT::Top])),           // e
+            (2, BTreeSet::from([])),                   // e
             (3, BTreeSet::from([])),                   // s
             (0x10000, BTreeSet::from([RIT::Base(0)])), // S
             (
@@ -408,19 +435,16 @@ mod tests {
                 BTreeSet::from([RIT::Func(
                     BTreeSet::from([
                         RIT::Func(BTreeSet::from([RIT::Base(1)]), Box::new(RIT::Base(0))),
-                        RIT::Func(BTreeSet::from([RIT::Top]), Box::new(RIT::Base(1))),
+                        RIT::Func(BTreeSet::from([]), Box::new(RIT::Base(1))),
                     ]),
-                    Box::new(RIT::Func(
-                        BTreeSet::from([RIT::Top]),
-                        Box::new(RIT::Base(0)),
-                    )),
+                    Box::new(RIT::Func(BTreeSet::from([]), Box::new(RIT::Base(0)))),
                 )]),
             ), // A
             (
                 0x10002,
                 BTreeSet::from([
                     RIT::Func(BTreeSet::from([RIT::Base(1)]), Box::new(RIT::Base(0))),
-                    RIT::Func(BTreeSet::from([RIT::Top]), Box::new(RIT::Base(1))),
+                    RIT::Func(BTreeSet::from([]), Box::new(RIT::Base(1))),
                 ]),
             ), // B
         ]);
@@ -441,7 +465,7 @@ mod tests {
         let transducer = Transducer {
             sigma: sigma.clone(),
             state_num: 1,
-            theta: HashMap::from([((0, 2), vec![(vec![], Term::Const(2))])]),
+            theta: HashMap::from([((0, 2), (vec![vec![]], Term::Const(2)))]),
         };
 
         let tyenv: TyEnv<RIT> = BTreeMap::from([
@@ -451,5 +475,52 @@ mod tests {
 
         let res = transducer.transduce_with_type(scheme, tyenv);
         println!("simplest: {res:?}")
+    }
+
+    #[test]
+    fn test_simple() {
+        let sigma = vec![1, 1, 0]; // a, b, e
+
+        let scheme = HORS {
+            sigma: sigma.clone(),
+            toplevel: vec![(0, App(1, vec![App(0, vec![Var(2)])]))],
+        };
+
+        let transducer = Transducer {
+            sigma: sigma.clone(),
+            state_num: 2,
+            theta: HashMap::from([
+                ((0, 0), (vec![vec![Some(0)]], Term::Const(3))),
+                ((1, 0), (vec![vec![]], Term::Const(2))),
+                (
+                    (0, 1),
+                    (vec![vec![Some(1)]], Term::Lambda(3, Box::new(Term::Var(3)))),
+                ),
+                ((1, 1), (vec![vec![Some(1)]], Term::Const(3))),
+            ]),
+        };
+
+        let tyenv: TyEnv<RIT> = BTreeMap::from([
+            (
+                0,
+                BTreeSet::from([
+                    RIT::Func(BTreeSet::from([RIT::Base(0)]), Box::new(RIT::Base(0))),
+                    RIT::Func(BTreeSet::from([]), Box::new(RIT::Base(1))),
+                ]),
+            ), // a
+            (
+                1,
+                BTreeSet::from([
+                    RIT::Func(BTreeSet::from([RIT::Base(1)]), Box::new(RIT::Base(0))),
+                    RIT::Func(BTreeSet::from([RIT::Base(1)]), Box::new(RIT::Base(1))),
+                ]),
+            ), // b
+            (2, BTreeSet::from([])),                   // e
+            (3, BTreeSet::from([])),                   // s
+            (0x10000, BTreeSet::from([RIT::Base(0)])), // S
+        ]);
+
+        let res = transducer.transduce_with_type(scheme, tyenv);
+        println!("simple: {res:?}")
     }
 }
